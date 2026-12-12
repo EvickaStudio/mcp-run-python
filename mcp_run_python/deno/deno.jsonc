@@ -9,13 +9,13 @@
     "noUncheckedIndexedAccess": true
   },
   "tasks": {
-    "dev": "deno run -N -R=node_modules -W=node_modules src/main.ts",
+    "dev": "deno run --no-prompt --allow-read=./node_modules,./src --allow-run=deno --allow-env=DENO_DIR,HOME,XDG_CACHE_HOME,LOCALAPPDATA,USERPROFILE,TMPDIR,TMP,TEMP --deny-net --deny-write --deny-ffi --deny-sys src/main.ts",
     "lint": "deno lint",
     "typecheck": "deno check src",
     "format": "deno fmt"
   },
   "imports": {
-    "@modelcontextprotocol/sdk": "npm:@modelcontextprotocol/sdk@^1.17.5",
+    "@modelcontextprotocol/sdk": "npm:@modelcontextprotocol/sdk@^1.32.2",
     "@std/cli": "jsr:@std/cli@^1.0.15",
     "@std/path": "jsr:@std/path@^1.0.8",
     "pyodide": "npm:pyodide@0.28.2",

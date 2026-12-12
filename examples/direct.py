@@ -13,18 +13,17 @@ a
 
 async def main():
     async with async_prepare_deno_env('stdio', dependencies=['numpy']) as deno_env:
-        server_params = StdioServerParameters(command='deno', args=deno_env.args, cwd=deno_env.cwd)
-        async with stdio_client(server_params) as (read, write):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                tools = await session.list_tools()
-                print(len(tools.tools))
-                print(repr(tools.tools[0].name))
-                print(repr(tools.tools[0].inputSchema))
-                result = await session.call_tool('run_python_code', {'python_code': code})
-                content_block = result.content[0]
-                assert content_block.type == 'text'
-                print(content_block.text)
+        server_params = StdioServerParameters(command='deno', args=deno_env.args, cwd=deno_env.cwd, env=deno_env.env)
+        async with stdio_client(server_params) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            tools = await session.list_tools()
+            print(len(tools.tools))
+            print(repr(tools.tools[0].name))
+            print(repr(tools.tools[0].inputSchema))
+            result = await session.call_tool('run_python_code', {'python_code': code})
+            content_block = result.content[0]
+            assert content_block.type == 'text'
+            print(content_block.text)
 
 
 if __name__ == '__main__':

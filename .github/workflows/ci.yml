@@ -25,7 +25,7 @@ jobs:
 
       - uses: denoland/setup-deno@v2
         with:
-          deno-version: v2.5.x
+          deno-version: v2.x
 
       - uses: actions/cache@v4
         with:
@@ -52,12 +52,12 @@ jobs:
           enable-cache: true
       - uses: denoland/setup-deno@v2
         with:
-          deno-version: v2.5.x
+          deno-version: v2.x
       - run: uv sync
       - run: make test
         env:
           COVERAGE_FILE: coverage/.coverage.py${{ matrix.python-version }}
-      - run: uv run mcp-run-python --deps numpy example
+      - run: uv run mcp-run-python-hardened --deps numpy example
       - name: store coverage files
         uses: actions/upload-artifact@v4
         with:
@@ -96,13 +96,16 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: release
-      url: https://pypi.org/project/mcp-run-python/${{ steps.check-package-version.outputs.VERSION }}
+      url: https://pypi.org/project/mcp-run-python-hardened/${{ steps.check-package-version.outputs.VERSION }}
     permissions:
       id-token: write
+      contents: write
     outputs:
-      package-version: ${{ steps.check-python-version.outputs.VERSION }}
+      package-version: ${{ steps.check-package-version.outputs.VERSION }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: astral-sh/setup-uv@v6
         with:
@@ -117,3 +120,14 @@ jobs:
       - run: uv build
 
       - run: uv publish --trusted-publishing always
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "$TAG" --generate-notes
+          fi

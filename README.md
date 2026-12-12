@@ -1,154 +1,137 @@
 <div align="center">
-  <h1>MCP Run Python</h1>
+  <h1>MCP Run Python Hardened (<code>mcp-run-python-hardened</code>)</h1>
 </div>
 <div align="center">
-  <a href="https://github.com/pydantic/mcp-run-python/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/pydantic/mcp-run-python/actions/workflows/ci.yml/badge.svg?event=push" alt="CI"></a>
-  <a href="https://pypi.python.org/pypi/mcp-run-python"><img src="https://img.shields.io/pypi/v/mcp-run-python.svg" alt="PyPI"></a>
-  <a href="https://github.com/pydantic/mcp-run-python"><img src="https://img.shields.io/pypi/pyversions/mcp-run-python.svg" alt="versions"></a>
-  <a href="https://github.com/pydantic/mcp-run-python/blob/main/LICENSE"><img src="https://img.shields.io/github/license/pydantic/mcp-run-python.svg" alt="license"></a>
-  <a href="https://logfire.pydantic.dev/docs/join-slack/"><img src="https://img.shields.io/badge/Slack-Join%20Slack-4A154B?logo=slack" alt="Join Slack" /></a>
-</div>
-<br/>
-<div align="center">
-  MCP server to run Python code in a sandbox.
+  Hardened community fork of <a href="https://github.com/pydantic/mcp-run-python"><code>pydantic/mcp-run-python</code></a> with fixes for publicly disclosed CVEs and additional sandbox/HTTP security hardening.
 </div>
 <br/>
 
 ---
 
-# NOTICE
+## About This Hardened Fork
 
-We've decided to retire and archive this project - there's just no safe way to run Python within pyodide safely with reasonable latency.
+The upstream [`pydantic/mcp-run-python`](https://github.com/pydantic/mcp-run-python) repository was archived on January 30, 2026, leaving publicly disclosed security vulnerabilities unpatched in versions `<= 0.0.22`.
 
-Instead, we're working hard on [Monty](https://github.com/pydantic/monty) which should solve the usecase we initially intended for `mcp-run-python`, with better security, lower latency, easier install, and better ways to communicate with the OS.
+This fork (`mcp-run-python-hardened`, starting at `v0.1.0`) exists for developers and projects that still depend on `mcp-run-python` and want a drop-in, hardened replacement without the currently disclosed CVEs. See [SECURITY.md](SECURITY.md) for the security policy and vulnerability reporting details.
 
-If you want to use this projects code, or otherwise use pyodide to run LLM generated code, feel free to do so.
+### What Was Fixed & Hardened
 
-However be extremely careful about how you sandbox the service and what code you allow to run.
+- **CVE-2026-25905 (Sandbox Escape / MCP Server Takeover / Tool Shadowing):** Pyodide execution was moved out of the MCP server process into **fresh, disposable Deno subprocesses** (one OS process & V8 isolate per execution, with an optional single pre-warmed unused worker for low latency). Untrusted Python/JS code can no longer reach the `McpServer`, shadow tools, or poison state across runs.
+- **CVE-2026-25904 (SSRF / Localhost & Internal Network Access):** Outbound networking is now **disabled by default** (`--deny-net`, `allow_networking=False`). When explicitly opted in (`--allow-networking` / `allow_networking=True`), loopback, RFC 1918 private networks, link-local, and cloud metadata ranges (`localhost`, `*.localhost`, `*.local`, `*.internal`, `metadata.google.internal`, `127.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `169.254.0.0/16`, `172.16.0.0/12`, `192.168.0.0/16`, `[::1]`, `[::]`) remain blocked via Deno `--deny-net`, and an explicit `--allowed-hosts` / `allowed_hosts` allowlist is supported.
+- **Dependency CVE Upgrades:** Updated `@modelcontextprotocol/sdk` (`1.17.5` → `1.32.2`, addressing CVE-2025-66414, CVE-2026-0621, CVE-2026-111767–111771) and Python `mcp` (`1.13.1` → `1.30.0`, addressing CVE-2026-59951, CVE-2026-115563, CVE-2026-116685), along with transitive dependencies.
+- **Offline PyPI Dependency Caching:** Pure-Python PyPI packages (such as `email-validator`) installed during environment setup are bundled into read-only local cache so they run completely offline with `--deny-net` and `--deny-write`.
+- **Resource & DoS Protections:** Enforces per-execution wall-clock timeouts (`--timeout`, default `30s`), stdout/stderr byte caps (`--max-output-bytes`, default `1 MiB`), and cross-platform worker memory caps (`--memory-limit-mb`, default `512 MB`, enforcing both V8 `--max-old-space-size` and `--wasm-max-mem-pages` for Python/WASM linear memory), automatically killing and reaping workers on timeout or limit breach.
+- **HTTP Transport Hardening:** Binds to `127.0.0.1` by default (`--host`), validates `Host` and `Origin` headers against DNS rebinding and cross-origin attacks, caps HTTP request body size (`2 MiB`), handles malformed JSON safely, isolates stateful HTTP sessions with per-session `McpServer` instances in a `Map` (avoiding prototype key collisions), and enforces session limits & idle TTL eviction.
+- **Input, Environment & Output Hardening:** Validates PEP 508 dependency specifiers (blocking untrusted wheel URLs and flag injection by default), strips host secrets from subprocess environments, escapes all MCP XML wrapper tags (including multiline variants), and cleans up temporary root directories completely.
 
-In particular **Python code running in pyodide can run arbitrary javascript** meaning it can do whatever the javascript runtime running pydodie can do, including:
-* tainting that runtime to control or alter how code runs on later onvocations
-* reading and/or writing to any files that runtime has access to
-* OOMing the machine by consuming all memory - deno has no good way limit memory usage
+### Security Scope & Upstream Context
 
-These issues are not problems with Pyodide or Deno - they're behaving as advertised, it's just that those tools were not designed as sandboxes to run untrusted code.
+> [!IMPORTANT]
+> While this fork fixes the known CVEs and isolates the MCP server from untrusted Python execution via disposable Deno subprocesses, **Pyodide + Deno is still a software-level sandbox** (not a hardware hypervisor).
+>
+> - For single-user / trusted-host AI workflows with networking disabled (the default), this provides strong isolation against accidental or malicious code execution.
+> - For hostile multi-tenant workloads, run the service inside an OS container (`--network=none`, `--read-only`, cgroup memory/CPU limits) or a microVM, or evaluate upstream's successor project [Monty](https://github.com/pydantic/monty).
+> - If you enable `allow_networking=True` without an explicit `allowed_hosts` allowlist, note that DNS rebinding against arbitrary external domains can still bypass hostname/IP-based `--deny-net` rules; prefer keeping networking disabled or specifying `allowed_hosts`.
 
 ---
 
-Code is executed using [Pyodide](https://pyodide.org) in [Deno](https://deno.com/) and is therefore isolated from
-the rest of the operating system.
+## Installation
+
+You need both Python (`>=3.10`) and [Deno](https://deno.com/) (`>=2.x`) installed.
+
+```bash
+pip install mcp-run-python-hardened
+# or with uv
+uv add mcp-run-python-hardened
+```
+
+Or run directly without installing via `uvx`:
+
+```bash
+uvx mcp-run-python-hardened stdio
+```
+
+> [!NOTE]
+> `mcp-run-python-hardened` provides the drop-in `mcp_run_python` Python package and both `mcp-run-python-hardened` and `mcp-run-python` CLI commands. Uninstall the archived upstream `mcp-run-python` package before installing this fork so they do not conflict in the same environment.
 
 ## Features
 
-- **Secure Execution**: Run Python code in a sandboxed WebAssembly environment
-- **Package Management**: Automatically detects and installs required dependencies
+- **Process-Isolated Execution**: Runs each Python snippet in a fresh, disposable Pyodide + Deno subprocess with least-privilege permissions (`--deny-net`, `--deny-write`, `--deny-env`, `--deny-run`, `--deny-ffi`, `--deny-sys`)
+- **Offline Package Management**: Installs dependencies in a separate preparation phase and caches both built-in Pyodide wheels and pure-Python PyPI packages for read-only, offline execution
 - **Complete Results**: Captures standard output, standard error, and return values
 - **Asynchronous Support**: Runs async code properly
-- **Error Handling**: Provides detailed error reports for debugging
+- **Bounded Execution**: Built-in timeouts, output limits, and worker memory limits
 
-_(This code was previously part of [Pydantic AI](https://github.com/pydantic/pydantic-ai) but was moved to a separate repo to make it easier to maintain.)_
+_(Originally created by Samuel Colvin / Pydantic as part of [Pydantic AI](https://github.com/pydantic/pydantic-ai).)_
 
 ## Usage
 
-To use this server, you must have both Python and [Deno](https://deno.com/) installed.
+### CLI Usage (Secure by Default)
 
-The server can be run with `deno` installed using `uvx`:
+Networking is **disabled by default**, and HTTP modes bind to **`127.0.0.1`** by default:
 
 ```bash
-uvx mcp-run-python [-h] [--version] [--port PORT] [--deps DEPS] {stdio,streamable-http,streamable-http-stateless,example}
+mcp-run-python-hardened [-h] [--version] [--host HOST] [--port PORT] [--deps DEPS] \
+  [--allow-networking] [--allowed-hosts HOSTS] \
+  [--timeout SECONDS] [--max-output-bytes BYTES] [--memory-limit-mb MB] \
+  {stdio,streamable-http,streamable-http-stateless,example}
 ```
 
-where:
+Modes:
 
 - `stdio` runs the server with the
   [Stdio MCP transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#stdio) — suitable for
   running the process as a subprocess locally
 - `streamable-http` runs the server with the
-  [Streamable HTTP MCP transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http) -
-  suitable for running the server as an HTTP server to connect locally or remotely. This supports stateful requests, but
-  does not require the client to hold a stateful connection like SSE
-- `streamable-http-stateless` runs the server with [Streamable HTTP MCP transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http) in stateless mode and does not
-  support server-to-client notifications
-- `example` will run a minimal Python script using `numpy`, useful for checking that the package is working, for the code
-  to run successfully, you'll need to install `numpy` using `uvx mcp-run-python --deps numpy example`
+  [Streamable HTTP MCP transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http)
+  on `127.0.0.1:3001` by default (use `--host` / `--port` to override)
+- `streamable-http-stateless` runs the server with Streamable HTTP transport in stateless mode (no server-to-client notifications)
+- `example` runs a minimal Python script using `numpy`: `mcp-run-python-hardened --deps numpy example`
+
+If you explicitly need outbound HTTP access inside sandboxed code, restrict it to an allowlist:
+
+```bash
+mcp-run-python-hardened --deps httpx --allow-networking --allowed-hosts api.example.com stdio
+```
 
 ## Usage with Pydantic AI
 
-Then you can use `mcp-run-python` with Pydantic AI:
-
 ```python
+import asyncio
+from fastmcp.client.transports.stdio import StdioTransport
 from pydantic_ai import Agent
-from pydantic_ai.mcp import MCPServerStdio
-from mcp_run_python import deno_args_prepare
-
-import logfire
-
-logfire.configure()
-logfire.instrument_mcp()
-logfire.instrument_pydantic_ai()
-
-server = MCPServerStdio('uvx', args=['mcp-run-python@latest', 'stdio'], timeout=10)
-agent = Agent('claude-3-5-haiku-latest', toolsets=[server])
-
-
-async def main():
-    async with agent:
-        result = await agent.run('How many days between 2000-01-01 and 2025-03-18?')
-    print(result.output)
-    #> There are 9,208 days between January 1, 2000, and March 18, 2025.w
-
-if __name__ == '__main__':
-    import asyncio
-    asyncio.run(main())
-```
-
-## Usage in codes as an MCP server
-
-First install the `mcp-run-python` package:
-
-```bash
-pip install mcp-run-python
-# or
-uv add mcp-run-python
-```
-
-With `mcp-run-python` installed, you can also run deno directly with `prepare_deno_env` or `async_prepare_deno_env`
-
-```python
-from pydantic_ai import Agent
-from pydantic_ai.mcp import MCPServerStdio
+from pydantic_ai.mcp import MCPToolset
 from mcp_run_python import async_prepare_deno_env
 
-import logfire
-
-logfire.configure()
-logfire.instrument_mcp()
-logfire.instrument_pydantic_ai()
-
 
 async def main():
-    async with async_prepare_deno_env('stdio') as deno_env:
-        server = MCPServerStdio('deno', args=deno_env.args, cwd=deno_env.cwd, timeout=10)
+    # Networking is disabled by default; each execution runs in a disposable Deno subprocess.
+    async with async_prepare_deno_env('stdio', timeout_seconds=15) as deno_env:
+        server = MCPToolset(
+            StdioTransport(
+                'deno',
+                args=deno_env.args,
+                cwd=str(deno_env.cwd),
+                env=deno_env.env,
+            ),
+            init_timeout=20,
+        )
         agent = Agent('claude-3-5-haiku-latest', toolsets=[server])
         async with agent:
             result = await agent.run('How many days between 2000-01-01 and 2025-03-18?')
         print(result.output)
-        #> There are 9,208 days between January 1, 2000, and March 18, 2025.w
+
 
 if __name__ == '__main__':
-    import asyncio
     asyncio.run(main())
 ```
 
-**Note**: `prepare_deno_env` can take `deps` as a keyword argument to install dependencies.
-As well as returning the args needed to run `mcp_run_python`, `prepare_deno_env` creates a new deno environment
-and installs the dependencies so they can be used by the server.
+## Usage in Code with `code_sandbox`
 
-## Usage in code with `code_sandbox`
+`mcp-run-python-hardened` includes the `code_sandbox` helper backed by the same isolated stdio MCP server:
 
-`mcp-run-python` includes a helper function `code_sandbox` to allow you to easily run code in a sandbox.
-
-```py
+```python
+import asyncio
 from mcp_run_python import code_sandbox
 
 code = """
@@ -158,32 +141,45 @@ print(a)
 a
 """
 
+
 async def main():
-    async with code_sandbox(dependencies=['numpy']) as sandbox:
+    # Secure defaults: allow_networking=False, timeout_seconds=30.0,
+    # max_output_bytes=1_048_576, memory_limit_mb=512
+    async with code_sandbox(dependencies=['numpy'], timeout_seconds=10) as sandbox:
         result = await sandbox.eval(code)
         print(result)
 
 
 if __name__ == '__main__':
-    import asyncio
-
     asyncio.run(main())
 ```
 
-Under the hood, `code_sandbox` runs an MCP server using `stdio`. You can run multiple code blocks with a single sandbox.
+To allow outbound requests to specific external hosts only:
+
+```python
+async with code_sandbox(
+    dependencies=['httpx'],
+    allow_networking=True,
+    allowed_hosts=['api.github.com'],
+) as sandbox:
+    result = await sandbox.eval('import httpx; ...')
+```
 
 ## Logging
 
-MCP Run Python supports emitting stdout and stderr from the python execution as [MCP logging messages](https://github.com/modelcontextprotocol/specification/blob/eb4abdf2bb91e0d5afd94510741eadd416982350/docs/specification/draft/server/utilities/logging.md?plain=1).
+MCP Run Python supports emitting stdout and stderr from Python execution as [MCP logging messages](https://modelcontextprotocol.io/specification/2025-06-18/basic/utilities/logging).
 
 For logs to be emitted you must set the logging level when connecting to the server. By default, the log level is set to the highest level, `emergency`.
 
 ## Dependencies
 
-`mcp_run_python` uses a two step process to install dependencies while avoiding any risk that sandboxed code can
-edit the filesystem.
+`mcp_run_python` uses a two-step process to install dependencies while preventing sandboxed code from modifying the filesystem or reaching the network:
 
-* `deno` is first run with write permissions to the `node_modules` directory and dependencies are installed, causing wheels to be written to ``
-* `deno` is then run with read-only permissions to the `node_modules` directory to run untrusted code.
+1. During preparation (`noop`), `deno` runs once with `--allow-net` and `--allow-write=./node_modules` to download Pyodide wheels and bundle newly installed pure-Python PyPI packages into `./node_modules`. Dependency specifiers are validated against PEP 508 (blocking arbitrary wheel URLs by default).
+2. During execution, the MCP server spawns a fresh, disposable `deno` worker subprocess per tool call with `--cached-only`, read-only `--allow-read=./node_modules,./src`, `--deny-write`, `--deny-env`, `--deny-run`, `--deny-ffi`, `--deny-sys`, and `--deny-net` (unless networking is explicitly enabled).
 
-Dependencies must be provided when initializing the server so they can be installed in the first step.
+---
+
+## AI Development Disclaimer
+
+The security fixes, process-isolation changes, and CVE regression tests in this fork were primarily developed with **Gemini 4 Neon**, with all changes and security behaviors verified against the test suite.

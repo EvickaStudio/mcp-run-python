@@ -2,22 +2,17 @@ from __future__ import annotations as _annotations
 
 import asyncio
 import re
-import subprocess
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from typing import TYPE_CHECKING
 
 import pytest
 from httpx import AsyncClient, HTTPError
 from inline_snapshot import snapshot
 from mcp import ClientSession, StdioServerParameters, types
 from mcp.client.stdio import stdio_client
-from mcp.client.streamable_http import streamablehttp_client
+from mcp.client.streamable_http import streamable_http_client
 
 from mcp_run_python import async_prepare_deno_env
-
-if TYPE_CHECKING:
-    from mcp import ClientSession
 
 pytestmark = pytest.mark.anyio
 
@@ -27,29 +22,30 @@ def fixture_run_mcp_session(
     request: pytest.FixtureRequest,
 ) -> Callable[[list[str]], AbstractAsyncContextManager[ClientSession]]:
     @asynccontextmanager
-    async def run_mcp(deps: list[str]) -> AsyncIterator[ClientSession]:
+    async def run_mcp(deps: list[str]) -> AsyncGenerator[ClientSession, None]:
         if request.param == 'stdio':
             async with async_prepare_deno_env('stdio', dependencies=deps) as env:
-                server_params = StdioServerParameters(command='deno', args=env.args, cwd=env.cwd)
-                async with stdio_client(server_params) as (read, write):
-                    async with ClientSession(read, write) as session:
-                        yield session
+                server_params = StdioServerParameters(command='deno', args=env.args, cwd=env.cwd, env=env.env)
+                async with stdio_client(server_params) as (read, write), ClientSession(read, write) as session:
+                    yield session
         else:
             assert request.param in ('streamable_http', 'streamable_http_stateless'), request.param
             port = 3101
             async with async_prepare_deno_env(request.param, http_port=port, dependencies=deps) as env:
-                p = subprocess.Popen(['deno', *env.args], cwd=env.cwd)
+                p = await asyncio.create_subprocess_exec('deno', *env.args, cwd=env.cwd, env=env.env)
                 try:
                     url = f'http://localhost:{port}/mcp'
                     await wait_for_server(url, 8)
 
-                    async with streamablehttp_client(url) as (read_stream, write_stream, _):
-                        async with ClientSession(read_stream, write_stream) as session:
-                            yield session
+                    async with (
+                        streamable_http_client(url) as (read_stream, write_stream, _),
+                        ClientSession(read_stream, write_stream) as session,
+                    ):
+                        yield session
 
                 finally:
                     p.terminate()
-                    exit_code = p.wait()
+                    exit_code = await p.wait()
                     if exit_code > 0:
                         pytest.fail(f'Process exited with code {exit_code}')
 
@@ -202,20 +198,19 @@ async def test_install_run_python_code() -> None:
         assert len(logs) >= 10
         assert re.search(r"debug: Didn't find package numpy\S+?\.whl locally, attempting to load from", '\n'.join(logs))
 
-        server_params = StdioServerParameters(command='deno', args=env.args, cwd=env.cwd)
-        async with stdio_client(server_params) as (read, write):
-            async with ClientSession(read, write) as mcp_session:
-                await mcp_session.initialize()
-                await mcp_session.set_logging_level('debug')
-                result = await mcp_session.call_tool(
-                    'run_python_code', {'python_code': 'import numpy\nnumpy.array([1, 2, 3])'}
-                )
-                assert len(result.content) == 1
-                content = result.content[0]
-                assert isinstance(content, types.TextContent)
-                assert (
-                    content.text
-                    == """\
+        server_params = StdioServerParameters(command='deno', args=env.args, cwd=env.cwd, env=env.env)
+        async with stdio_client(server_params) as (read, write), ClientSession(read, write) as mcp_session:
+            await mcp_session.initialize()
+            await mcp_session.set_logging_level('debug')
+            result = await mcp_session.call_tool(
+                'run_python_code', {'python_code': 'import numpy\nnumpy.array([1, 2, 3])'}
+            )
+            assert len(result.content) == 1
+            content = result.content[0]
+            assert isinstance(content, types.TextContent)
+            assert (
+                content.text
+                == """\
 <status>success</status>
 <return_value>
 [
@@ -225,4 +220,4 @@ async def test_install_run_python_code() -> None:
 ]
 </return_value>\
 """
-                )
+            )
