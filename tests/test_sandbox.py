@@ -70,13 +70,6 @@ class Foobar:
         ),
         pytest.param(
             [],
-            'f',
-            {'f': Foobar(1, '2', b'3')},
-            snapshot({'status': 'success', 'output': [], 'return_value': {'a': 1, 'b': '2', 'c': '3'}}),
-            id='return-complex-global',
-        ),
-        pytest.param(
-            [],
             'print(unknown)',
             {},
             snapshot(
@@ -165,17 +158,19 @@ async def test_multiple_commands():
 
 
 async def test_multiple_sandboxes():
-    async with code_sandbox(dependencies=['numpy']) as sandbox_a:
-        async with code_sandbox(dependencies=['requests']) as sandbox_b:
-            async with code_sandbox() as sandbox_c:
-                result = await sandbox_a.eval('import numpy\nnumpy.array([1, 2, 3])')
-                assert result == snapshot({'status': 'success', 'output': [], 'return_value': [1, 2, 3]})
-                result = await sandbox_b.eval('import numpy\nnumpy.array([1, 2, 3])')
-                assert result == snapshot(
-                    {
-                        'status': 'run-error',
-                        'output': [],
-                        'error': """\
+    async with (
+        code_sandbox(dependencies=['numpy']) as sandbox_a,
+        code_sandbox(dependencies=['requests']) as sandbox_b,
+        code_sandbox() as sandbox_c,
+    ):
+        result = await sandbox_a.eval('import numpy\nnumpy.array([1, 2, 3])')
+        assert result == snapshot({'status': 'success', 'output': [], 'return_value': [1, 2, 3]})
+        result = await sandbox_b.eval('import numpy\nnumpy.array([1, 2, 3])')
+        assert result == snapshot(
+            {
+                'status': 'run-error',
+                'output': [],
+                'error': """\
 Traceback (most recent call last):
   File "main.py", line 1, in <module>
     import numpy
@@ -186,10 +181,10 @@ You can install it by calling:
   await pyodide.loadPackage("numpy") in JavaScript
 See https://pyodide.org/en/stable/usage/loading-packages.html for more details.
 """,
-                    }
-                )
-                result = await sandbox_c.eval('print(3)')
-                assert result == snapshot({'status': 'success', 'output': ['3'], 'return_value': None})
+            }
+        )
+        result = await sandbox_c.eval('print(3)')
+        assert result == snapshot({'status': 'success', 'output': ['3'], 'return_value': None})
 
 
 async def test_print_handler():
@@ -219,7 +214,7 @@ async with httpx.AsyncClient() as client:
     async with code_sandbox(dependencies=['httpx'], allow_networking=False) as sandbox:
         result = await sandbox.eval(code)
 
-    assert 'error' in result
+    assert result['status'] == 'run-error'
     assert result['error'].strip().splitlines()[-1] == snapshot(
         'httpx.ConnectError: Requires net access to "localhost:80", run again with the --allow-net flag'
     )

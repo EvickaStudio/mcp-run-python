@@ -8,7 +8,7 @@ from mcp_run_python._cli import cli_logic
 def test_cli_version(capsys: pytest.CaptureFixture[str]):
     assert cli_logic(['--version']) == 0
     captured = capsys.readouterr()
-    assert captured.out.startswith('mcp-run-python ')
+    assert captured.out.startswith('mcp-run-python-hardened ')
 
 
 def test_cli_example_success():
